@@ -11,6 +11,7 @@ st.title("M1 Dữ liệu nền")
 table = st.selectbox("Bảng dữ liệu", db.MASTER_TABLES)
 df = db.list_rows(table)
 st.dataframe(df, width="stretch", hide_index=True)
+st.caption(f"Tổng số dòng: {len(df)}")
 
 with st.expander("Thêm một dòng"):
     with st.form("them"):
@@ -27,6 +28,21 @@ with st.expander("Xóa một dòng"):
     if st.button("Xóa") and key:
         show_error(db.delete_row, table, key_col, key)
         st.rerun()
+
+with st.expander("Sửa một dòng"):
+    if not df.empty:
+        key_col = df.columns[0]
+        key = st.selectbox("Chọn dòng cần sửa", df[key_col].astype(str).tolist(), key="edit_key")
+        row = df[df[key_col].astype(str) == key].iloc[0]
+        with st.form("form_sua"):
+            data = {}
+            for col in df.columns[1:]:
+                data[col] = st.text_input(col, value=str(row[col]) if row[col] is not None else "")
+            if st.form_submit_button("Lưu thay đổi"):
+                data = {k: (v if v != "" else None) for k, v in data.items()}
+                if show_error(db.update_row, table, key_col, key, data) is not None:
+                    st.success("Đã cập nhật")
+                    st.rerun()
 
 st.subheader("Kiểm tra dữ liệu nền")
 # TODO Buổi 2: viết M.validate_master_data và M.get_stock trong services/master_data.py
