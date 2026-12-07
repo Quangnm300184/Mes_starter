@@ -32,9 +32,6 @@ def get_stock_pandas():
 
 def validate_master_data():
     """Kiểm tra logic nghiệp vụ mà khóa ngoại không bắt được. Trả về DataFrame các vấn đề."""
-    # TODO Buổi 2: viết hàm validate_master_data theo danh mục hàm (Bước 5, mục 4).
-    def validate_master_data():
-    """Kiểm tra logic nghiệp vụ mà khóa ngoại không bắt được. Trả về DataFrame các vấn đề."""
     import pandas as pd
     issues = []
     n_tram = query_df("SELECT COUNT(*) n FROM tram")["n"][0]
