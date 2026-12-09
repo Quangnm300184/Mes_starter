@@ -1,43 +1,77 @@
-"""M6 Thiết bị, dừng máy và OEE."""
-import pandas as pd
-
 from db.database import execute, query_df
-from services.common import minutes_between, to_dt
+from services.common import to_dt, now_str
 
 
 def record_downtime(ma_tb, bat_dau, ket_thuc, ma_nguyen_nhan, ma_lsx=None, ghi_chu=None):
-    # TODO Buổi 4: viết hàm record_downtime theo danh mục hàm (Bước 5, mục 4).
-    raise NotImplementedError("TODO Buổi 4: record_downtime")
+    if to_dt(ket_thuc) <= to_dt(bat_dau):
+        raise ValueError("Thời điểm kết thúc dừng máy phải sau thời điểm bắt đầu")
+    return execute(
+        """INSERT INTO dung_may
+           (ma_tb, ma_lsx, thoi_diem_bat_dau, thoi_diem_ket_thuc, ma_nguyen_nhan, ghi_chu)
+           VALUES (?,?,?,?,?,?)""",
+        (ma_tb, ma_lsx, bat_dau, ket_thuc, ma_nguyen_nhan, ghi_chu)
+    )
 
 
-def downtime_summary():
-    """Tổng phút dừng theo trạm và nguyên nhân."""
-    # TODO Buổi 5: viết hàm downtime_summary theo danh mục hàm (Bước 5, mục 4).
-    raise NotImplementedError("TODO Buổi 5: downtime_summary")
+def calc_oee(ma_tram, tu_ngay, den_ngay):
+    from datetime import datetime
+
+    start_dt = datetime.fromisoformat(tu_ngay)
+    end_dt = datetime.fromisoformat(den_ngay)
+    total_phut = (end_dt - start_dt).total_seconds() / 60
+
+    # Availability
+    tb_rows = query_df("SELECT ma_tb FROM thiet_bi WHERE ma_tram=?", (ma_tram,))
+    if tb_rows.empty:
+        downtime = 0.0
+    else:
+        ma_tbs = tuple(tb_rows["ma_tb"].tolist())
+        ph = ",".join("?" * len(ma_tbs))
+        rows = query_df(
+            f"""SELECT thoi_diem_bat_dau, thoi_diem_ket_thuc FROM dung_may
+                WHERE ma_tb IN ({ph}) AND thoi_diem_bat_dau>=? AND thoi_diem_bat_dau<?""",
+            (*ma_tbs, tu_ngay, den_ngay)
+        )
+        if rows.empty:
+            downtime = 0.0
+        else:
+            def mins(r):
+                end = r.thoi_diem_ket_thuc or now_str()
+                return (datetime.fromisoformat(str(end)) -
+                        datetime.fromisoformat(str(r.thoi_diem_bat_dau))).total_seconds() / 60
+            downtime = rows.apply(mins, axis=1).sum()
+
+    operating_time = max(0.0, total_phut - downtime)
+    A = operating_time / total_phut if total_phut > 0 else 0.0
+
+    # Production
+    prod = query_df(
+        """SELECT COALESCE(SUM(so_luong_dat),0) ok, COALESCE(SUM(so_luong_loi),0) loi
+           FROM nhat_ky_cong_doan
+           WHERE ma_tram=? AND thoi_diem_bat_dau>=? AND thoi_diem_bat_dau<?""",
+        (ma_tram, tu_ngay, den_ngay)
+    )
+    ok = float(prod["ok"].iloc[0])
+    loi = float(prod["loi"].iloc[0])
+    total_output = ok + loi
+
+    # Performance: cycle_time × output / operating_time
+    ct_row = query_df(
+        "SELECT AVG(thoi_gian_chuan_phut) ct FROM quy_trinh WHERE ma_tram=?",
+        (ma_tram,)
+    )
+    ct = float(ct_row["ct"].iloc[0] or 0)
+    P = min((ct * total_output) / operating_time, 1.0) if operating_time > 0 and ct > 0 else 1.0
+
+    # Quality
+    Q = ok / total_output if total_output > 0 else 1.0
+
+    return {
+        "A": round(A, 4),
+        "P": round(P, 4),
+        "Q": round(Q, 4),
+        "OEE": round(A * P * Q, 4),
+    }
 
 
-def _overlap(a0, a1, b0, b1):
-    s, e = max(to_dt(a0), to_dt(b0)), min(to_dt(a1), to_dt(b1))
-    return max(0.0, (e - s).total_seconds() / 60)
-
-
-def calc_oee(ma_tram, tu, den):
-    """OEE = A x P x Q của một trạm trong khoảng [tu, den].
-
-    Thời gian kế hoạch = (den - tu) trừ bảo trì định kỳ (nhóm 'kế hoạch').
-    A: trừ dừng máy ảnh hưởng 'khả dụng'. P: thời gian chuẩn x sản lượng / thời gian chạy.
-    Q: số đạt / tổng số sản xuất.
-    """
-    # TODO Buổi 5: viết hàm calc_oee theo danh mục hàm (Bước 5, mục 4).
-    raise NotImplementedError("TODO Buổi 5: calc_oee")
-
-
-def oee_all(tu, den):
-    stations = query_df("SELECT ma_tram FROM tram ORDER BY thu_tu_tren_day_chuyen")["ma_tram"]
-    return pd.DataFrame([calc_oee(s, tu, den) for s in stations])
-
-
-def production_window():
-    """Khoảng thời gian từ lúc trạm đầu bắt đầu đến lúc công đoạn cuối kết thúc (mặc định để tính OEE)."""
-    r = query_df("SELECT MIN(thoi_diem_bat_dau) a, MAX(thoi_diem_ket_thuc) b FROM nhat_ky_cong_doan")
-    return (r.a[0], r.b[0]) if r.a[0] else (None, None)
+oee = calc_oee
